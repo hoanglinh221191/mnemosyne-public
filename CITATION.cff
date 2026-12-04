@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use MNEMOSYNE, please cite the release you used."
+title: "MNEMOSYNE: reactive bead-spring molecular dynamics with valence-limited stickers"
+type: software
+version: 0.2.0
+date-released: 2026-12-04
+license: MIT
+repository-code: "https://github.com/hoanglinh221191/mnemosyne-public"
+authors:
+  - family-names: Nguyen
+    given-names: Hoang Linh
+    orcid: "https://orcid.org/0000-0003-4141-1642"
+    affiliation: "Duy Tan University, Vietnam"
+keywords:
+  - molecular dynamics
+  - associative polymers
+  - biomolecular condensates
+  - sticker-spacer model
+  - effective resistance

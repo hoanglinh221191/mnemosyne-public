@@ -1,0 +1,78 @@
+# ============================================
+# MNEMOSYNE arg.in - MD with stickers and the DPD pair thermostat, model v03
+# 128 chains x 32 beads = 16^3 beads from a lattice start
+# ============================================
+
+# Command
+-run
+-out=out
+
+# System. 0.70 is the dense phase that the v03 attraction (below) gives these chains without stickers; stickers add
+# 0.01-0.03 (docs/analysis.md). A bulk box at it stands for the condensate's interior.
+-chains=128
+-beads-per-chain=32
+-motifs-per-chain=4
+-motif-length=4
+-density=0.70
+-jitter=0.05
+-seed=1
+
+# Force field (reduced units). The bending constants are those of the production model
+# (examples/anchor_transfer/system.in).
+-wca-epsilon=1
+-wca-sigma=1
+-fene-k=30
+-fene-r0=1.5
+-kappa-spacer=0.5
+-kappa-d=1
+-kappa-o=3
+-bend-delta=0.1
+-skin=0.3
+# Non-specific attraction, model v03: the Lennard-Jones well scaled by lambda on top of WCA, shifted to zero at
+# r_c (README). lambda = 0.65 was chosen from a slab scan: a dense phase of 0.70 with an empty
+# dilute phase, and a liquid that relaxes in about 65 tau0. lambda = 0 is model v02, WCA alone.
+-attraction=0.65
+-attraction-cutoff=2.5
+
+# Sticker layer: valence 2 per motif, D <-> O switches. The values are those of examples/anchor_transfer/system.in,
+# here with switching on; examples/anchor_transfer/quench.in holds the quench of the production runs.
+-stickers=on
+-link-flat=1.2
+-link-nu=30
+-link-r0=1.5
+-well-center=1
+-well-width=0.25
+-eps-dd=2
+-eps-do=2
+-eps-oo=4
+-a0=0.2
+-g-bind=0
+-dg0=2
+-eps3=1
+-kappa-s=3
+-sticker-delta=0.1
+-bond-rate=1
+-switch-rate=0.01
+
+# Dynamics
+-dt=0.005
+-kt=1
+-thermostat=dpd
+-gamma=1
+-dpd-cutoff=1.1224620483
+-dpd-weight=step
+-steps=2000
+
+# Output (docs/io_formats.md): energy rows, frames on a 1e-3 sigma grid, checkpoints. Go on with this run
+# later with -continue and a larger -steps; start a new run from its checkpoint with -from.
+-thermo-every=200
+-traj-every=1000
+-traj-quantum=0.001
+-traj-velocities=off
+-checkpoint-every=100000
+# Pressure-tensor rows in stress.mnm every N steps (docs/stress.md); 0 writes none.
+-stress-every=0
+
+# Machine
+-simd=auto
+-threads=1

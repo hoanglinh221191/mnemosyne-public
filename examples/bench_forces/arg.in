@@ -1,0 +1,36 @@
+# ============================================
+# MNEMOSYNE arg.in - time the backbone forces
+# 128 chains x 32 beads = 16^3 beads on a lattice
+# ============================================
+
+# Command
+-bench-forces
+
+# System
+-chains=128
+-beads-per-chain=32
+-motifs-per-chain=4
+-motif-length=4
+-density=0.85
+-jitter=0.05
+-seed=1
+
+# Force field (reduced units). The bending constants are placeholders until the pilot; they are
+# nonzero so that timings include the bending loop, which a zero constant skips.
+-wca-epsilon=1
+-wca-sigma=1
+-fene-k=30
+-fene-r0=1.5
+-kappa-spacer=0.5
+-kappa-d=1
+-kappa-o=3
+-bend-delta=0.1
+-skin=0.3
+# Model v03 adds the attraction; it costs 5-8 times as much per evaluation (79 list entries per bead at 0.85,
+# against 9.6). Uncomment to time it.
+# -attraction=0.65
+
+# Run
+-simd=all
+-threads=1
+-evals=2000

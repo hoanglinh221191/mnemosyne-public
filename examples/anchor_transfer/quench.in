@@ -1,0 +1,10 @@
+# MNEMOSYNE: the quench of the anchor-transfer runs. The stickers of system.in with D <-> O switching on and four O-O
+# parameters changed; eps_dd, eps_do, the well, the tether and the bending constants stay as in system.in.
+# The path below is relative to the directory mnemo runs in (run.sh runs in this directory).
+-a=system.in
+-stickers=on
+-switch-rate=0.01
+-eps-oo=5
+-a0=0.1
+-eps3=6
+-kappa-s=6
