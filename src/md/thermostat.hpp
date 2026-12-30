@@ -28,4 +28,16 @@ namespace mnemo::md {
 [[nodiscard]] double langevin_step(core::State& state, const IntegratorParams& params, std::uint64_t seed,
                                    std::uint64_t step) noexcept;
 
+// The centre plane of a slab normal to z: the circular mean c of every bead's z on the period
+// lz, then c + the mean of the offsets z - c wrapped into [-lz/2, lz/2). The same rule as the depth analyses. One
+// serial pass in bead order, so the result does not depend on the thread count.
+[[nodiscard]] double slab_centre_z(const core::State& state) noexcept;
+
+// Zone friction (IntegratorParams::zone_gamma): the Langevin O step of rate zone_gamma on the
+// beads of the chosen zone only, with xi from Philox counter (step, bead) on its own stream, so the other streams and
+// the beads outside the zone are untouched. The zone uses the centre plane of the positions at this point of the
+// step. Returns the change of kinetic energy; does nothing when zone_gamma is 0.
+[[nodiscard]] double zone_langevin_step(core::State& state, const IntegratorParams& params, std::uint64_t seed,
+                                        std::uint64_t step) noexcept;
+
 }  // namespace mnemo::md

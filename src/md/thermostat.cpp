@@ -1,6 +1,7 @@
 #include "md/thermostat.hpp"
 
 #include <cmath>
+#include <numbers>
 
 #include "rng/philox.hpp"
 
@@ -9,6 +10,7 @@ namespace {
 
 constexpr std::uint32_t kDpdStream = 0x44504431U;       // "DPD1"
 constexpr std::uint32_t kLangevinStream = 0x4C414E31U;  // "LAN1"
+constexpr std::uint32_t kZoneStream = 0x5A4F4E31U;      // "ZON1"
 
 }  // namespace
 
@@ -87,6 +89,143 @@ double langevin_step(core::State& state, const IntegratorParams& params, std::ui
     double before = 0.0;
     double after = 0.0;
     for (std::size_t i = 0; i < state.size(); ++i) {
+        const auto bead = static_cast<std::uint32_t>(i);
+        const auto first = rng::normal_pair(rng::philox4x32_10(rng::philox_counter(step, bead, 0), key));
+        const auto second = rng::normal_pair(rng::philox4x32_10(rng::philox_counter(step, bead, 1), key));
+        before += state.vx[i] * state.vx[i] + state.vy[i] * state.vy[i] + state.vz[i] * state.vz[i];
+        state.vx[i] = decay * state.vx[i] + spread * first[0];
+        state.vy[i] = decay * state.vy[i] + spread * first[1];
+        state.vz[i] = decay * state.vz[i] + spread * second[0];
+        after += state.vx[i] * state.vx[i] + state.vy[i] * state.vy[i] + state.vz[i] * state.vz[i];
+    }
+    return 0.5 * params.mass * (after - before);
+}
+
+namespace {
+
+// The offset of z from c on the period lz, in [-lz/2, lz/2].
+double wrapped(double offset, double lz) noexcept {
+    return offset - lz * std::nearbyint(offset / lz);
+}
+
+// The centre plane as the pair (c, shift): bead i lies at wrapped(z_i - c) - shift from it.
+struct CentrePlane {
+    double circular = 0.0;
+    double shift = 0.0;
+};
+
+CentrePlane centre_plane(const core::State& state) noexcept {
+    const std::size_t beads = state.size();
+    if (beads == 0) {
+        return {};
+    }
+    const double lz = state.box.lz;
+    const double wave = 2.0 * std::numbers::pi / lz;
+    double sines = 0.0;
+    double cosines = 0.0;
+    for (std::size_t i = 0; i < beads; ++i) {
+        sines += std::sin(wave * state.z[i]);
+        cosines += std::cos(wave * state.z[i]);
+    }
+    CentrePlane plane;
+    plane.circular = std::atan2(sines, cosines) / wave;
+    double offsets = 0.0;
+    for (std::size_t i = 0; i < beads; ++i) {
+        offsets += wrapped(state.z[i] - plane.circular, lz);
+    }
+    plane.shift = offsets / static_cast<double>(beads);
+    return plane;
+}
+
+}  // namespace
+
+namespace {
+
+// The same pair for one axis of a compact body (a droplet): bead i lies at wrapped(c_i - circular) - shift from
+// the body's centre on that axis.
+CentrePlane centre_axis(const core::AlignedVector<double>& coordinate, double length) noexcept {
+    const std::size_t beads = coordinate.size();
+    if (beads == 0) {
+        return {};
+    }
+    const double wave = 2.0 * std::numbers::pi / length;
+    double sines = 0.0;
+    double cosines = 0.0;
+    for (std::size_t i = 0; i < beads; ++i) {
+        sines += std::sin(wave * coordinate[i]);
+        cosines += std::cos(wave * coordinate[i]);
+    }
+    CentrePlane axis;
+    axis.circular = std::atan2(sines, cosines) / wave;
+    double offsets = 0.0;
+    for (std::size_t i = 0; i < beads; ++i) {
+        offsets += wrapped(coordinate[i] - axis.circular, length);
+    }
+    axis.shift = offsets / static_cast<double>(beads);
+    return axis;
+}
+
+double zone_sphere_step(core::State& state, const IntegratorParams& params, std::uint64_t seed,
+                        std::uint64_t step) noexcept {
+    const CentrePlane cx = centre_axis(state.x, state.box.lx);
+    const CentrePlane cy = centre_axis(state.y, state.box.ly);
+    const CentrePlane cz = centre_axis(state.z, state.box.lz);
+    const double boundary = params.zone_half - params.zone_depth;
+    const double boundary2 = boundary * boundary;
+    const rng::PhiloxKey key = rng::philox_key(seed, kZoneStream);
+    const double decay = std::exp(-params.zone_gamma * params.dt);
+    const double spread = std::sqrt(-std::expm1(-2.0 * params.zone_gamma * params.dt) * params.kt / params.mass);
+    double before = 0.0;
+    double after = 0.0;
+    for (std::size_t i = 0; i < state.size(); ++i) {
+        const double dx = wrapped(state.x[i] - cx.circular, state.box.lx) - cx.shift;
+        const double dy = wrapped(state.y[i] - cy.circular, state.box.ly) - cy.shift;
+        const double dz = wrapped(state.z[i] - cz.circular, state.box.lz) - cz.shift;
+        const bool in_core = dx * dx + dy * dy + dz * dz < boundary2;
+        if (in_core == params.zone_surface) {
+            continue;
+        }
+        const auto bead = static_cast<std::uint32_t>(i);
+        const auto first = rng::normal_pair(rng::philox4x32_10(rng::philox_counter(step, bead, 0), key));
+        const auto second = rng::normal_pair(rng::philox4x32_10(rng::philox_counter(step, bead, 1), key));
+        before += state.vx[i] * state.vx[i] + state.vy[i] * state.vy[i] + state.vz[i] * state.vz[i];
+        state.vx[i] = decay * state.vx[i] + spread * first[0];
+        state.vy[i] = decay * state.vy[i] + spread * first[1];
+        state.vz[i] = decay * state.vz[i] + spread * second[0];
+        after += state.vx[i] * state.vx[i] + state.vy[i] * state.vy[i] + state.vz[i] * state.vz[i];
+    }
+    return 0.5 * params.mass * (after - before);
+}
+
+}  // namespace
+
+double slab_centre_z(const core::State& state) noexcept {
+    const CentrePlane plane = centre_plane(state);
+    return plane.circular + plane.shift;
+}
+
+double zone_langevin_step(core::State& state, const IntegratorParams& params, std::uint64_t seed,
+                          std::uint64_t step) noexcept {
+    if (!(params.zone_gamma > 0.0) || state.size() == 0) {
+        return 0.0;
+    }
+    if (params.zone_sphere) {
+        return zone_sphere_step(state, params, seed, step);
+    }
+    const CentrePlane plane = centre_plane(state);
+    const double boundary = params.zone_half - params.zone_depth;
+    const double lz = state.box.lz;
+    const rng::PhiloxKey key = rng::philox_key(seed, kZoneStream);
+    const double decay = std::exp(-params.zone_gamma * params.dt);
+    const double spread = std::sqrt(-std::expm1(-2.0 * params.zone_gamma * params.dt) * params.kt / params.mass);
+    double before = 0.0;
+    double after = 0.0;
+    for (std::size_t i = 0; i < state.size(); ++i) {
+        const double distance = std::abs(wrapped(state.z[i] - plane.circular, lz) - plane.shift);
+        const bool in_core = distance < boundary;
+        if (in_core == params.zone_surface) {
+            continue;
+        }
         const auto bead = static_cast<std::uint32_t>(i);
         const auto first = rng::normal_pair(rng::philox4x32_10(rng::philox_counter(step, bead, 0), key));
         const auto second = rng::normal_pair(rng::philox4x32_10(rng::philox_counter(step, bead, 1), key));

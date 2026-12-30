@@ -51,6 +51,12 @@ void validate(const IntegratorParams& params) {
     require(params.mass > 0.0 && std::isfinite(params.mass), "the bead mass must be positive");
     require(params.gamma >= 0.0 && std::isfinite(params.gamma), "the friction must be non-negative");
     require(params.dpd_cutoff > 0.0 && std::isfinite(params.dpd_cutoff), "the DPD cutoff must be positive");
+    require(params.zone_gamma >= 0.0 && std::isfinite(params.zone_gamma), "the zone friction must be non-negative");
+    if (params.zone_gamma > 0.0) {
+        require(std::isfinite(params.zone_half) && std::isfinite(params.zone_depth) && params.zone_depth >= 0.0 &&
+                    params.zone_half > params.zone_depth,
+                "zone friction needs a half-thickness above the zone depth, and a non-negative depth");
+    }
 }
 
 }  // namespace mnemo::md

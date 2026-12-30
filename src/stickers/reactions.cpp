@@ -146,8 +146,10 @@ double StickerModel::react(const core::State& state, StickerState& stickers, dou
     double accepted_delta = 0.0;
     for (const Event& event : events_) {
         const bool is_switch = event.b == kNoMotif;
-        if (!is_switch && !stickers.graph.has_edge(event.a, event.b) && !stickers.graph.can_link(event.a, event.b)) {
-            ++counts.refused;  // a partner slot is full
+        if (!is_switch && !stickers.graph.has_edge(event.a, event.b) &&
+            (!params_.new_links || !stickers.graph.can_link(event.a, event.b) ||
+             barred(event.a, event.b))) {
+            ++counts.refused;  // no new edges in this run, a partner slot is full, or a forbidden pair
             continue;
         }
         const double delta = is_switch ? switch_delta(context, stickers, bend_, event.a)

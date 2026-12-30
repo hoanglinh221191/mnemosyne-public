@@ -4,14 +4,16 @@ Reactive bead-spring molecular dynamics for the study of condensate aging: Kreme
 between a disordered state D and an ordered state O and bind through stickers of valence two. Mnemosyne is the
 Titaness of memory; the code exists to measure how the memory of topology and stress shapes condensate aging.
 
-Version 0.2.0 contains:
+Version 0.3.0 contains:
 - the backbone force field (WCA, FENE and bending, and a non-specific Lennard-Jones attraction that is off by
   default) with scalar, AVX, AVX2 and AVX-512 kernels chosen at run time;
 - the sticker layer (valence-2 graph on motifs, D <-> O switches, A_OO and U_3) with its reaction step;
 - the BAOAB integrator with the DPD pair thermostat (or a Langevin control, or none), on a thread executor whose
   results do not depend on the thread count;
-- output streams of CRC-checked records, with checkpoints that continue a run bit for bit; lattice, gas and slab
-  starts;
+- output streams of CRC-checked records, with checkpoints that continue a run bit for bit; lattice, gas, slab and
+  droplet starts;
+- interventions on a running system: a friction in one layer, runs in which no bond can form, and rules on which
+  pairs of motifs may bond;
 - the analysis of MSD, bond memory, O ladders, Q, order events, O-O components and the density profile;
 - the stress tensor (every term, the DPD momentum flux), G(t) of a stationary stretch and step strain;
 - the second-link analysis: risk rows with effective resistances and shortest paths on the sticker network,
@@ -48,7 +50,8 @@ In arg.in each line holds `-option=value` or a bare flag such as `-bench-forces`
 On the command line the form is `-option value`. Options apply in order, so a later one wins, and `-a <file>`
 may appear among command-line options. `mnemo -help` lists every option. `examples/run_dpd/arg.in` (MD) and
 `examples/bench_forces/arg.in` (force timing) are templates. `examples/anchor_transfer/` holds the inputs and the
-three stages (melt, liquid, quench) of the production runs of the anchor-transfer study.
+three stages (melt, liquid, quench) of the production runs of the anchor-transfer study, `examples/second_aging/`
+those of the second-aging study, in which slabs age, lose their order in a pulse and age again.
 
 ## Output and restart
 
@@ -66,6 +69,9 @@ with the beads placed by `-start`:
   - The beads follow the lattice start's path, so every bond starts one spacing long. A bead count that is
     not a multiple of a layer fills the last layer in part: whole rows and part of one more.
   - It is aligned like the lattice start (see Analysis).
+- `drop`: the chains as a ball at `-slab-density` in the middle of a cubic box, with the rest of the box empty.
+  Every chain fills one cell of lattice sites along the path of the slab start, and the chains take the cells
+  nearest to the centre, those at the same distance in an order drawn from the seed.
 
 The box has the volume N / `-density`, a square cross-section and Lz = `-box-ratio` Lx: Lx = Ly =
 cbrt(N / (density R)). R = 1, the cube, is the default, and the only shape the lattice and gas starts fill.
@@ -109,6 +115,23 @@ an energy row 176, a checkpoint of 4096 beads 0.4 MB.
   `py -X utf8 tools/mnemo_read.py FILE.mnm` prints a summary of a file.
 - A lock directory, `mnemo.lock`, keeps a second run out of a directory in use.
 - A new run refuses a directory that holds another run.
+
+## Interventions
+
+Four sets of options change one thing in a `-run` and leave the rest of the model as it is. All are off by default,
+stay out of arg.in while they are off, and then change no bit of a run.
+- **Friction in one layer** (`-zone-gamma X`): one more Langevin O step of rate X after the thermostat's, on the
+  beads of one zone only. The zone is the core or the surface (`-zone-side`) of a slab normal to z of half-thickness
+  `-zone-half`, and the two meet `-zone-depth` below the surface. `-zone-shape sphere` makes the body a droplet of
+  radius `-zone-half` around its centre of mass. The step slows the zone and leaves the equilibrium state unchanged.
+- **No new bonds** (`-new-links off`): every event that would make an edge is refused; edges break as before.
+- **Barred pairs** (`-forbid-links FILE`): pairs of motifs linked in the checkpoint FILE may not link again once
+  their edge has broken; every other pair links as usual.
+- **Given pairs only** (`-only-links FILE`): a motif linked in the checkpoint FILE may link only to its partners
+  there; the other motifs link among themselves as usual.
+
+The last three break detailed balance on purpose. They measure what the refused bonds would have done.
+`examples/second_aging/change_bonds.py` writes the files of pairs from two checkpoints.
 
 ## Analysis
 
@@ -272,7 +295,7 @@ underpowered instead of judged. A FAIL counts only when a repeat with another `-
     src/core      box, state arrays, aligned storage, version
     src/exec      thread executor on std::jthread
     src/simd      CPU feature detection and the choice of kernel
-    src/model     topology (chains, motifs), the lattice, gas and slab starts
+    src/model     topology (chains, motifs), the lattice, gas, slab and droplet starts
     src/forces    neighbour list, WCA and attraction kernels, FENE, bending, force field
     src/md        integrator, thermostats, velocities
     src/stickers  sticker graph, edge and triplet terms, reaction step
@@ -297,7 +320,7 @@ underpowered instead of judged. A FAIL counts only when a repeat with another `-
     tools         mnemo_io (Python reader of the output files), mnemo_read.py (its command line) and
                   strain_criteria.py
     docs          io_formats.md (output and checkpoint formats), analysis.md, validation.md, stress.md
-    examples      arg.in templates and the inputs of the anchor-transfer study
+    examples      arg.in templates and the inputs of the anchor-transfer and second-aging studies
 
 The documentation was written alongside the studies that use the code. Some passages, and comments in the source,
 refer to the study plan (plan v02, v03), to proposals and to locked analyses by name or date; those are records of

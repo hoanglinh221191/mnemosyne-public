@@ -102,6 +102,10 @@ forces::EnergyTerms Integrator::advance(core::State& state, std::span<const std:
     case Thermostat::kNone:
         break;
     }
+    if (params_.zone_gamma > 0.0) {
+        // Zone friction: skipped entirely at its default, so runs without it are unchanged.
+        bath_energy_ -= zone_langevin_step(state, params_, seed_, step_);
+    }
     drift(state, half_dt, executor);
     forces::EnergyTerms energy = evaluate(state, motif_state, sticker_state, executor);
     kick(state, half_dt_over_mass, executor);

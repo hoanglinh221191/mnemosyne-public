@@ -214,6 +214,10 @@ void validate(const Options& options) {
     require(integrator.kt > 0.0, "-kt", "must be positive");
     require(integrator.gamma >= 0.0, "-gamma", "must be non-negative");
     require(integrator.dpd_cutoff > 0.0, "-dpd-cutoff", "must be positive");
+    require(integrator.zone_gamma >= 0.0, "-zone-gamma", "must be non-negative");
+    require(integrator.zone_gamma == 0.0 || integrator.zone_depth >= 0.0, "-zone-depth", "must be non-negative");
+    require(integrator.zone_gamma == 0.0 || integrator.zone_half > integrator.zone_depth, "-zone-half",
+            "must exceed -zone-depth when -zone-gamma is on");
     require(options.thermo_every >= 1, "-thermo-every", "must be at least 1");
     require(options.traj_quantum > 0.0, "-traj-quantum", "must be positive");
     require(options.velocity_quantum > 0.0, "-velocity-quantum", "must be positive");
@@ -223,6 +227,10 @@ void validate(const Options& options) {
     require(!options.strain.active() || options.command == Command::kRun, "-strain-hencky", "belongs to -run");
     require(!options.strain.active() || !options.from.empty() || options.continue_run, "-strain-hencky",
             "needs -from: a step strain deforms the checkpoint a new run starts from");
+    require(options.forbid_links.empty() || (options.stickers.enabled && options.command == Command::kRun),
+            "-forbid-links", "belongs to a -run with stickers");
+    require(options.only_links.empty() || (options.stickers.enabled && options.command == Command::kRun),
+            "-only-links", "belongs to a -run with stickers");
     require(!options.out_dir.empty(), "-out", "must not be empty");
     require(options.command != Command::kExport || !options.export_path.empty(), "-export", "needs a file");
     require(options.command != Command::kAnalyze || !options.analyze_dir.empty(), "-analyze", "needs a run directory");

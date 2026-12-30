@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0
+
+- `-start=drop`: a droplet in a cubic box.
+- `-zone-gamma`, `-zone-side`, `-zone-depth`, `-zone-half`, `-zone-shape`: a friction on the core or the surface layer
+  of a slab or a droplet.
+- `-new-links off`: runs in which bonds only break.
+- `-forbid-links FILE` and `-only-links FILE`: rules on which pairs of motifs may bond, given as a checkpoint.
+- `examples/second_aging/`: the inputs of the second-aging study and a script that removes bonds from a checkpoint.
+- The Linux and Windows archives include `tools/mnemo_io`, the Python reader, which that script needs.
+- Runs without the new options are unchanged, bit for bit, and runs of 0.2.0 can be continued.
+
 ## 0.2.0
 
 First public release, under the MIT license.

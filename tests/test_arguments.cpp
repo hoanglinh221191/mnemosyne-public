@@ -142,7 +142,7 @@ MNEMO_TEST(start_options_take_their_words) {
     CHECK(from_text("-start=gas\n-start=lattice\n").system.start == cli::Start::kLattice);
     CHECK(from_text("-start-motifs=O\n").system.start_motif_state == 1);
     CHECK(from_text("-start-motifs=d\n").system.start_motif_state == 0);
-    CHECK(message_of("-start=fluid\n").find("lattice, gas or slab") != std::string::npos);
+    CHECK(message_of("-start=fluid\n").find("lattice, gas, slab or drop") != std::string::npos);
     CHECK(message_of("-start-motifs=1\n").find("d or o") != std::string::npos);
 }
 

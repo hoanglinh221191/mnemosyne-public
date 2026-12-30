@@ -549,6 +549,155 @@ MNEMO_TEST(reaction_step_samples_the_boltzmann_distribution) {
     CHECK(chi2 < static_cast<double>(pairs) + 6.0 * std::sqrt(2.0 * static_cast<double>(pairs)));
 }
 
+MNEMO_TEST(without_new_links_edges_only_break_and_at_the_same_rate) {
+    // One edge at frozen positions, 4000 independent streams: with -new-links off nothing links, a broken edge stays
+    // broken, and the first break of every stream falls on the very step of the run that may link again.
+    const Frozen frozen = pentad();
+    stickers::StickerParams params = pentad_params();
+    params.switch_rate = 0.0;
+    stickers::StickerParams closed = params;
+    closed.new_links = false;
+    stickers::StickerModel open_model(frozen.topology, params, kPentadBend);
+    stickers::StickerModel closed_model(frozen.topology, closed, kPentadBend);
+    std::size_t broken = 0;
+    std::uint64_t relinks = 0;
+    for (std::uint64_t seed = 1; seed <= 4000; ++seed) {
+        stickers::StickerState a = stickers::make_sticker_state(5);
+        stickers::StickerState b = stickers::make_sticker_state(5);
+        a.graph.link(0, 1);
+        b.graph.link(0, 1);
+        stickers::ReactionCounts ca;
+        stickers::ReactionCounts cb;
+        std::vector<stickers::ReactionEvent> la;
+        std::vector<stickers::ReactionEvent> lb;
+        for (std::uint64_t step = 0; step < 20; ++step) {
+            (void)closed_model.react(frozen.state, b, 1.0, 1.0, seed, step, cb, &lb);
+            if (la.empty()) {
+                (void)open_model.react(frozen.state, a, 1.0, 1.0, seed, step, ca, &la);
+            }
+        }
+        CHECK(cb.links == 0 && cb.unlinks <= 1);
+        CHECK(b.graph.has_edge(0, 1) == (cb.unlinks == 0));
+        relinks += ca.links;
+        broken += cb.unlinks;
+        // While no other edge has formed the two runs are the same run.
+        if (!la.empty() && la.front().kind == stickers::ReactionKind::kUnlink) {
+            CHECK(!lb.empty() && lb.front() == la.front());
+        }
+    }
+    test::note(std::format("4000 streams of 20 steps: {} broke; the open runs made {} links first", broken, relinks));
+    CHECK(broken > 0 && relinks > 0);
+}
+
+MNEMO_TEST(forbidden_links_do_not_return_and_every_other_pair_still_links) {
+    // Edges 0-1 and 2-3 at the start of 2000 independent streams, both forbidden to link again. They break and never
+    // return, while other pairs link; until the first refused return the stream is that of the run without the ban.
+    const Frozen frozen = pentad();
+    stickers::StickerParams params = pentad_params();
+    params.switch_rate = 0.0;
+    stickers::StickerModel open_model(frozen.topology, params, kPentadBend);
+    stickers::StickerModel barred_model(frozen.topology, params, kPentadBend);
+    stickers::StickerState start = stickers::make_sticker_state(5);
+    start.graph.link(0, 1);
+    start.graph.link(2, 3);
+    barred_model.forbid_links(start.graph);
+    const auto old_pair = [](const stickers::ReactionEvent& e) { return (e.a == 0 && e.b == 1) || (e.a == 2 && e.b == 3); };
+    std::uint64_t broken = 0;
+    std::uint64_t returned = 0;
+    std::uint64_t others = 0;
+    std::uint64_t split = 0;
+    for (std::uint64_t seed = 1; seed <= 2000; ++seed) {
+        stickers::StickerState a = start;
+        stickers::StickerState b = start;
+        stickers::ReactionCounts ca;
+        stickers::ReactionCounts cb;
+        std::vector<stickers::ReactionEvent> la;
+        std::vector<stickers::ReactionEvent> lb;
+        for (std::uint64_t step = 0; step < 40; ++step) {
+            (void)open_model.react(frozen.state, a, 1.0, 1.0, seed, step, ca, &la);
+            (void)barred_model.react(frozen.state, b, 1.0, 1.0, seed, step, cb, &lb);
+        }
+        for (const stickers::ReactionEvent& e : lb) {
+            const bool link = e.kind == stickers::ReactionKind::kLink;
+            CHECK(!(link && old_pair(e)));
+            others += link ? 1 : 0;
+            broken += (!link && old_pair(e)) ? 1 : 0;
+        }
+        std::size_t i = 0;
+        while (i < la.size() && !(la[i].kind == stickers::ReactionKind::kLink && old_pair(la[i]))) {
+            CHECK(i < lb.size() && la[i] == lb[i]);
+            ++i;
+        }
+        split += i < la.size() ? 1 : 0;
+        for (const stickers::ReactionEvent& e : la) {
+            returned += (e.kind == stickers::ReactionKind::kLink && old_pair(e)) ? 1 : 0;
+        }
+        CHECK(b.graph.check().empty());
+    }
+    test::note(std::format("2000 streams of 40 steps: {} old edges broke, {} others formed; without the ban {} old "
+                           "edges came back, in {} streams",
+                           broken, others, returned, split));
+    CHECK(broken > 2000 && others > 2000 && returned > 2000);
+    CHECK_THROWS(barred_model.forbid_links(stickers::StickerGraph(4)), std::invalid_argument);
+}
+
+MNEMO_TEST(only_links_keeps_motifs_to_their_given_partners_and_leaves_the_rest_free) {
+    // Pairs 0-1 and 1-2 are given, 3 and 4 have no partner there: 0-1, 1-2 and 3-4 may link, the seven other pairs may
+    // not. An edge 2-3 of the start breaks and does not return. A graph where every motif is free changes nothing.
+    const Frozen frozen = pentad();
+    stickers::StickerParams params = pentad_params();
+    params.switch_rate = 0.0;
+    stickers::StickerModel open_model(frozen.topology, params, kPentadBend);
+    stickers::StickerModel free_model(frozen.topology, params, kPentadBend);
+    stickers::StickerModel only_model(frozen.topology, params, kPentadBend);
+    stickers::StickerGraph given(5);
+    given.link(0, 1);
+    given.link(1, 2);
+    only_model.only_links(given);
+    free_model.only_links(stickers::StickerGraph(5));
+    stickers::StickerState start = stickers::make_sticker_state(5);
+    start.graph.link(2, 3);
+    std::array<std::uint64_t, 3> formed{};
+    std::uint64_t broken = 0;
+    std::uint64_t elsewhere = 0;
+    for (std::uint64_t seed = 1; seed <= 2000; ++seed) {
+        stickers::StickerState a = start;
+        stickers::StickerState b = start;
+        stickers::StickerState c = start;
+        stickers::ReactionCounts ca;
+        stickers::ReactionCounts cb;
+        stickers::ReactionCounts cc;
+        std::vector<stickers::ReactionEvent> la;
+        std::vector<stickers::ReactionEvent> lb;
+        std::vector<stickers::ReactionEvent> lc;
+        for (std::uint64_t step = 0; step < 40; ++step) {
+            (void)open_model.react(frozen.state, a, 1.0, 1.0, seed, step, ca, &la);
+            (void)free_model.react(frozen.state, b, 1.0, 1.0, seed, step, cb, &lb);
+            (void)only_model.react(frozen.state, c, 1.0, 1.0, seed, step, cc, &lc);
+        }
+        CHECK(la == lb);
+        for (const stickers::ReactionEvent& e : la) {
+            elsewhere += (e.kind == stickers::ReactionKind::kLink && !(e.a == 0 && e.b == 1) && !(e.a == 1 && e.b == 2) &&
+                          !(e.a == 3 && e.b == 4)) ? 1 : 0;
+        }
+        for (const stickers::ReactionEvent& e : lc) {
+            const int k = e.a == 0 && e.b == 1 ? 0 : e.a == 1 && e.b == 2 ? 1 : e.a == 3 && e.b == 4 ? 2 : -1;
+            if (e.kind == stickers::ReactionKind::kLink) {
+                CHECK(k >= 0);
+                ++formed[static_cast<std::size_t>(k)];
+            } else if (e.a == 2 && e.b == 3) {
+                ++broken;
+            }
+        }
+        CHECK(c.graph.check().empty());
+    }
+    test::note(std::format("2000 streams of 40 steps: links 0-1 {}, 1-2 {}, 3-4 {}; the edge 2-3 broke {} times; without "
+                           "the rule {} links of other pairs",
+                           formed[0], formed[1], formed[2], broken, elsewhere));
+    CHECK(formed[0] > 2000 && formed[1] > 2000 && formed[2] > 2000 && broken > 1000 && broken <= 2000 && elsewhere > 2000);
+    CHECK_THROWS(only_model.only_links(stickers::StickerGraph(4)), std::invalid_argument);
+}
+
 MNEMO_TEST(md_with_stickers_keeps_the_graph_valid_and_the_energy_book) {
     // T1: after every step the graph is valid (valence <= 2, mutual sorted slots, no self links) and every
     // edge is shorter than R_link; momentum stays at zero, and kinetic + potential + bath stays constant

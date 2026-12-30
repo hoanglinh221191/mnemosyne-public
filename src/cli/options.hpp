@@ -36,7 +36,7 @@ enum class OrderObject { kAligned, kComponent };
 // Where a new run puts its beads: on a simple cubic lattice (n^3 beads, any density up to a melt), as
 // random self-avoiding chains (any bead count, dilute systems), or as a dense block across the box with
 // empty space above and below it (a slab, for direct coexistence).
-enum class Start { kLattice, kGas, kSlab };
+enum class Start { kLattice, kGas, kSlab, kDrop };
 
 struct SystemOptions {
     std::size_t chains = 128;
@@ -92,6 +92,8 @@ struct Options {
     bool continue_run = false;              // -continue
     double max_hours = 0.0;                 // -max-hours: wall time after which -run stops at a checkpoint; 0: none
     std::string from;                       // -from: the checkpoint a new run starts from
+    std::string forbid_links;               // -forbid-links: the pairs linked in this checkpoint may not link
+    std::string only_links;                 // -only-links: motifs linked in this checkpoint link only as they are there
     md::StepStrain strain{};                // -strain-axis, -strain-hencky: applied once when a -from run starts
     std::string export_path;                // -export
     std::string frames;                     // -frames first:last:stride, for -export and the profile of -analyze

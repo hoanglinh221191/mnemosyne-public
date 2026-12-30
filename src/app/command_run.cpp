@@ -276,6 +276,24 @@ int run_md(const cli::Options& options) {
     if (options.stickers.enabled) {
         sticker_model = std::make_unique<stickers::StickerModel>(topology, options.stickers, options.force_field.bend);
     }
+    if (!options.forbid_links.empty()) {
+        const io::Checkpoint barred = io::read_checkpoint(options.forbid_links);
+        if (!io::same_topology(barred.topology, topology)) {
+            throw std::runtime_error(std::format("{} holds another topology than this run", options.forbid_links));
+        }
+        sticker_model->forbid_links(barred.stickers.graph);
+        log.line(std::format("# the {} pairs linked in {} may not link again once broken",
+                             barred.stickers.graph.edge_count(), options.forbid_links));
+    }
+    if (!options.only_links.empty()) {
+        const io::Checkpoint allowed = io::read_checkpoint(options.only_links);
+        if (!io::same_topology(allowed.topology, topology)) {
+            throw std::runtime_error(std::format("{} holds another topology than this run", options.only_links));
+        }
+        sticker_model->only_links(allowed.stickers.graph);
+        log.line(std::format("# motifs linked in {} may link only as in its {} pairs",
+                             options.only_links, allowed.stickers.graph.edge_count()));
+    }
     md::Integrator integrator(field, params, options.seed, sticker_model.get());
     std::vector<stickers::ReactionEvent> new_events;
     integrator.set_event_log(&new_events);

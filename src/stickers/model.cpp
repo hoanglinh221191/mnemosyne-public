@@ -1,5 +1,7 @@
 #include "stickers/model.hpp"
 
+#include <stdexcept>
+
 namespace mnemo::stickers {
 namespace {
 
@@ -17,6 +19,20 @@ const StickerParams& validated(const StickerParams& params) {
 StickerModel::StickerModel(const model::Topology& topology, const StickerParams& params,
                            const forces::BendParams& bend)
     : topology_(topology), params_(validated(params)), bend_(bend), candidates_(params_.link_r0, kCandidateSkin) {}
+
+void StickerModel::forbid_links(const StickerGraph& graph) {
+    if (graph.motif_count() != topology_.motif_count()) {
+        throw std::invalid_argument("the graph of the forbidden links has another number of motifs");
+    }
+    forbidden_ = graph;
+}
+
+void StickerModel::only_links(const StickerGraph& graph) {
+    if (graph.motif_count() != topology_.motif_count()) {
+        throw std::invalid_argument("the graph of the allowed links has another number of motifs");
+    }
+    allowed_ = graph;
+}
 
 StickerEnergy StickerModel::energy(const core::State& state, const StickerState& stickers) const {
     const TermContext context{topology_, params_, state};

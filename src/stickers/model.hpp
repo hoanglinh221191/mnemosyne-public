@@ -43,6 +43,16 @@ public:
     double react(const core::State& state, StickerState& stickers, double dt, double kt, std::uint64_t seed,
                  std::uint64_t step, ReactionCounts& counts, std::vector<ReactionEvent>* log = nullptr);
 
+    // Pairs linked in `graph` may not link in react() from now on; an edge they have now still breaks as usual. Not an
+    // equilibrium dynamics, like StickerParams::new_links = false: it measures what the return of these pairs carries.
+    // Throws std::invalid_argument when the graph has another number of motifs.
+    void forbid_links(const StickerGraph& graph);
+
+    // A motif with a partner in `graph` may link in react() only to its partners there from now on; motifs without one
+    // link among themselves as usual. An edge outside this rule that exists now still breaks as usual. Not an
+    // equilibrium dynamics either. Throws std::invalid_argument when the graph has another number of motifs.
+    void only_links(const StickerGraph& graph);
+
 private:
     struct Event {
         std::uint32_t order;
@@ -57,6 +67,14 @@ private:
     core::State sticker_positions_;  // one entry per motif, for the candidate search
     forces::NeighborList candidates_;
     std::vector<Event> events_;
+    [[nodiscard]] bool barred(std::uint32_t a, std::uint32_t b) const noexcept {
+        return (forbidden_.motif_count() != 0 && forbidden_.has_edge(a, b)) ||
+               (allowed_.motif_count() != 0 && (allowed_.degree(a) != 0 || allowed_.degree(b) != 0) &&
+                !allowed_.has_edge(a, b));
+    }
+
+    StickerGraph forbidden_;  // no motifs: every pair may link
+    StickerGraph allowed_;    // no motifs: every pair may link
 };
 
 }  // namespace mnemo::stickers

@@ -338,4 +338,176 @@ MNEMO_TEST(integrator_needs_prime_and_a_covering_list) {
     CHECK_THROWS((void)md::Integrator(field, wide, 1), std::invalid_argument);
 }
 
+MNEMO_TEST(slab_centre_follows_the_period) {
+    // Beads around z = 0 on a period of 30: the centre plane is their mean through the wrap, not 15.
+    core::State state;
+    state.box = core::Box::orthorhombic(10.0, 10.0, 30.0);
+    state.resize(4);
+    const std::array<double, 4> z{29.0, 29.5, 0.5, 1.5};  // offsets -1, -0.5, 0.5, 1.5 from 0
+    for (std::size_t i = 0; i < 4; ++i) {
+        state.z[i] = z[i] + 60.0;  // unwrapped positions two periods up
+    }
+    const double centre = md::slab_centre_z(state);
+    const double offset = centre - 30.0 * std::nearbyint(centre / 30.0);
+    test::note(std::format("centre {:.6f} (expected 0.125 on the period)", offset));
+    CHECK(std::abs(offset - 0.125) < 1e-9);
+}
+
+MNEMO_TEST(zone_langevin_touches_only_its_zone_and_relaxes_it_to_kt) {
+    // Beads at |z - centre| = 1 (core) and 9 (surface) of a slab of half-thickness 10, zone depth 4: the core zone's
+    // O step moves only the core beads' velocities, the surface zone's only the others, and each relaxes them to
+    // kT / m. Zone friction 0 is no step at all.
+    core::State state;
+    state.box = core::Box::orthorhombic(10.0, 10.0, 40.0);
+    state.resize(4);
+    const std::array<double, 4> z{19.0, 21.0, 11.0, 29.0};  // centre plane 20: two core beads, two surface beads
+    for (std::size_t i = 0; i < 4; ++i) {
+        state.z[i] = z[i];
+    }
+    md::IntegratorParams params = integrator_params(md::Thermostat::kDpd, 0.05);
+    params.kt = 1.7;
+    params.mass = 2.0;
+    params.zone_half = 10.0;
+    params.zone_depth = 4.0;
+    CHECK(md::zone_langevin_step(state, params, 4, 0) == 0.0);  // zone_gamma 0
+    CHECK(state.vx[0] == 0.0 && state.vx[2] == 0.0);
+    params.zone_gamma = 1.0;
+    for (const bool surface : {false, true}) {
+        params.zone_surface = surface;
+        for (std::size_t i = 0; i < 4; ++i) {
+            state.vx[i] = state.vy[i] = state.vz[i] = 0.0;
+        }
+        std::array<double, 4> sum2{};
+        std::size_t samples = 0;
+        for (std::uint64_t step = 0; step < 40000; ++step) {
+            (void)md::zone_langevin_step(state, params, 4, step);
+            if (step >= 200) {
+                for (std::size_t i = 0; i < 4; ++i) {
+                    sum2[i] += state.vx[i] * state.vx[i] + state.vy[i] * state.vy[i] + state.vz[i] * state.vz[i];
+                }
+                samples += 3;
+            }
+        }
+        const std::size_t moved = surface ? 2 : 0;  // first bead of the zone
+        const std::size_t still = surface ? 0 : 2;
+        const double variance = (sum2[moved] + sum2[moved + 1]) / static_cast<double>(2 * samples);
+        test::note(std::format("{} zone: <v^2> = {:.4f} (kT / m = 0.85), other zone {:.1e}", surface ? "surface" : "core",
+                               variance, sum2[still] + sum2[still + 1]));
+        CHECK(std::abs(variance / 0.85 - 1.0) < 0.03);
+        CHECK(sum2[still] == 0.0 && sum2[still + 1] == 0.0);
+    }
+}
+
+MNEMO_TEST(zone_langevin_sphere_takes_the_distance_from_the_centre_of_mass) {
+    // A droplet of radius 10 with its centre at (38, 2, 20) in a cubic box of 40, so that it lies across two
+    // faces; zone depth 4: the core zone is the beads closer than 6 to the centre. Beads 0, 1 (distance 1) and
+    // 4, 5 (5.196) are core beads; beads 2, 3 (7.071, but only 5 from the centre plane normal to z) are
+    // surface beads of the sphere and core beads of a slab.
+    core::State state;
+    state.box = core::Box::orthorhombic(40.0, 40.0, 40.0);
+    state.resize(6);
+    const std::array<std::array<double, 3>, 6> r{{{37.0, 2.0, 20.0}, {39.0, 2.0, 20.0}, {38.0, 7.0, 25.0},
+                                                  {38.0, 37.0, 15.0}, {1.0, 5.0, 23.0}, {35.0, 39.0, 17.0}}};
+    for (std::size_t i = 0; i < 6; ++i) {
+        state.x[i] = r[i][0];
+        state.y[i] = r[i][1];
+        state.z[i] = r[i][2];
+    }
+    md::IntegratorParams params = integrator_params(md::Thermostat::kDpd, 0.05);
+    params.kt = 1.7;
+    params.mass = 2.0;
+    params.zone_half = 10.0;
+    params.zone_depth = 4.0;
+    params.zone_sphere = true;
+    CHECK(md::zone_langevin_step(state, params, 4, 0) == 0.0);  // zone_gamma 0
+    CHECK(state.vx[0] == 0.0 && state.vx[2] == 0.0);
+    params.zone_gamma = 1.0;
+    const std::array<bool, 6> core{true, true, false, false, true, true};
+    for (const bool surface : {false, true}) {
+        params.zone_surface = surface;
+        for (std::size_t i = 0; i < 6; ++i) {
+            state.vx[i] = state.vy[i] = state.vz[i] = 0.0;
+        }
+        std::array<double, 6> sum2{};
+        std::size_t samples = 0;
+        double worst_energy = 0.0;
+        for (std::uint64_t step = 0; step < 40000; ++step) {
+            double before = 0.0;
+            double after = 0.0;
+            for (std::size_t i = 0; i < 6; ++i) {
+                before += state.vx[i] * state.vx[i] + state.vy[i] * state.vy[i] + state.vz[i] * state.vz[i];
+            }
+            const double change = md::zone_langevin_step(state, params, 4, step);
+            for (std::size_t i = 0; i < 6; ++i) {
+                after += state.vx[i] * state.vx[i] + state.vy[i] * state.vy[i] + state.vz[i] * state.vz[i];
+            }
+            worst_energy = test::worst_of(worst_energy, std::abs(change - 0.5 * params.mass * (after - before)));
+            if (step >= 200) {
+                for (std::size_t i = 0; i < 6; ++i) {
+                    sum2[i] += state.vx[i] * state.vx[i] + state.vy[i] * state.vy[i] + state.vz[i] * state.vz[i];
+                }
+                samples += 3;
+            }
+        }
+        double moved = 0.0;
+        double still = 0.0;
+        std::size_t in_zone = 0;
+        for (std::size_t i = 0; i < 6; ++i) {
+            if (core[i] != surface) {
+                moved += sum2[i];
+                ++in_zone;
+            } else {
+                still += sum2[i];
+            }
+        }
+        const double variance = moved / static_cast<double>(in_zone * samples);
+        test::note(std::format("sphere, {} zone: {} beads, <v^2> = {:.4f} (kT / m = 0.85), other zone {:.1e}, energy "
+                               "bookkeeping off by {:.1e}",
+                               surface ? "surface" : "core", in_zone, variance, still, worst_energy));
+        CHECK(in_zone == (surface ? 2U : 4U));
+        CHECK(std::abs(variance / 0.85 - 1.0) < 0.03);
+        CHECK(still == 0.0);
+        CHECK(worst_energy < 1e-12);
+    }
+    // The slab's zone of the same numbers takes beads 2 and 3 into its core.
+    params.zone_sphere = false;
+    params.zone_surface = false;
+    for (std::size_t i = 0; i < 6; ++i) {
+        state.vx[i] = state.vy[i] = state.vz[i] = 0.0;
+    }
+    (void)md::zone_langevin_step(state, params, 4, 7);
+    CHECK(state.vx[2] != 0.0 && state.vx[3] != 0.0 && state.vx[0] != 0.0);
+
+    // Beads on one line along z through the centre are as far from the centre as from the centre plane: the
+    // two shapes then take the same beads, and draw the same numbers for them, bit for bit.
+    core::State line;
+    line.box = core::Box::orthorhombic(40.0, 40.0, 40.0);
+    line.resize(4);
+    const std::array<double, 4> z{19.0, 21.0, 11.0, 29.0};
+    core::State other;
+    for (std::size_t i = 0; i < 4; ++i) {
+        line.x[i] = 12.5;
+        line.y[i] = 30.25;
+        line.z[i] = z[i];
+        line.vx[i] = 0.1 * static_cast<double>(i);
+    }
+    other = line;
+    const std::array<double, 4> start{line.vx[0], line.vx[1], line.vx[2], line.vx[3]};
+    for (const bool surface : {false, true}) {
+        params.zone_surface = surface;
+        for (std::uint64_t step = 0; step < 50; ++step) {
+            params.zone_sphere = false;
+            const double slab_change = md::zone_langevin_step(line, params, 9, step);
+            params.zone_sphere = true;
+            const double sphere_change = md::zone_langevin_step(other, params, 9, step);
+            CHECK(slab_change == sphere_change);
+        }
+        CHECK(line.vx == other.vx && line.vy == other.vy && line.vz == other.vz);
+        // The core zone (first) moves beads 0 and 1 and leaves 2 and 3; the surface zone then moves those.
+        CHECK(line.vx[0] != start[0] && line.vx[1] != start[1]);
+        CHECK(surface ? (line.vx[2] != start[2] && line.vx[3] != start[3])
+                      : (line.vx[2] == start[2] && line.vx[3] == start[3]));
+    }
+}
+
 }  // namespace mnemo

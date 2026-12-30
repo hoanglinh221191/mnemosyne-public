@@ -92,6 +92,14 @@ core::State start_state(const model::Topology& topology, const cli::SystemOption
         return model::make_slab_state(topology, run_box(topology.bead_count(), system), system.slab_density,
                                       system.jitter, seed);
     }
+    if (system.start == cli::Start::kDrop) {
+        if (system.box_ratio != 1.0) {
+            throw std::invalid_argument(
+                std::format("-start=drop needs a cubic box, not -box-ratio {}", system.box_ratio));
+        }
+        return model::make_drop_state(topology, run_box(topology.bead_count(), system), system.slab_density,
+                                      system.jitter, seed);
+    }
     if (system.box_ratio != 1.0) {
         throw std::invalid_argument(std::format(
             "-box-ratio {} needs -start=slab: the lattice and gas starts fill a cube", system.box_ratio));

@@ -95,7 +95,10 @@ Start parse_start_option(std::string_view text) {
     if (value == "slab") {
         return Start::kSlab;
     }
-    throw std::invalid_argument(std::format("'{}' is not lattice, gas or slab", text));
+    if (value == "drop") {
+        return Start::kDrop;
+    }
+    throw std::invalid_argument(std::format("'{}' is not lattice, gas, slab or drop", text));
 }
 
 // Comma-separated finite numbers, at least one.
@@ -129,6 +132,8 @@ std::string start_name(Start start) {
         return "gas";
     case Start::kSlab:
         return "slab";
+    case Start::kDrop:
+        return "drop";
     case Start::kLattice:
         break;
     }
@@ -208,9 +213,10 @@ constexpr OptionSpec kOptions[] = {
                [](const Options& o) {
                    return o.system.box_ratio == 1.0 ? std::string() : text_of(o.system.box_ratio);
                }},
-    OptionSpec{"-start", "lattice|gas|slab",
-               "beads of a new run: on a simple cubic lattice (n^3 beads), as random chains (dilute), or as a "
-               "block across the box at -slab-density, centred in z (-run)",
+    OptionSpec{"-start", "lattice|gas|slab|drop",
+               "beads of a new run: on a simple cubic lattice (n^3 beads), as random chains (dilute), as a "
+               "block across the box at -slab-density, centred in z, or as a ball at -slab-density in the middle "
+               "of a cubic box (drop) (-run)",
                [](Options& o, std::string_view v) { o.system.start = parse_start_option(v); },
                [](const Options& o) { return start_name(o.system.start); }},
     MNEMO_REAL("-jitter", "random offset of the lattice and slab starts, per axis (sigma)", system.jitter),
@@ -254,6 +260,58 @@ constexpr OptionSpec kOptions[] = {
     OptionSpec{"-dpd-weight", "step|linear", "DPD weight w_R(r): 1 or 1 - r/rc inside the cutoff; w_D = w_R^2",
                [](Options& o, std::string_view v) { o.integrator.dpd_weight = parse_dpd_weight_option(v); },
                [](const Options& o) { return std::string(md::dpd_weight_name(o.integrator.dpd_weight)); }},
+    // Zone friction. All four stay out of arg.in while -zone-gamma is 0, so runs of earlier versions still continue.
+    OptionSpec{"-zone-gamma", "X",
+               "zone friction: one more Langevin O step of rate X (1/tau0) on the beads of the -zone-side zone of a "
+               "slab normal to z, after the thermostat's; the equilibrium state is unchanged; 0: none (-run)",
+               [](Options& o, std::string_view v) { o.integrator.zone_gamma = parse_real(v); },
+               [](const Options& o) {
+                   return o.integrator.zone_gamma == 0.0 ? std::string() : text_of(o.integrator.zone_gamma);
+               }},
+    OptionSpec{"-zone-side", "core|surface",
+               "the zone of -zone-gamma: beads deeper than -zone-depth below the slab's surface (core) or the rest "
+               "(surface), the surface lying -zone-half from the slab's centre plane (-run)",
+               [](Options& o, std::string_view v) {
+                   if (v == "core") {
+                       o.integrator.zone_surface = false;
+                   } else if (v == "surface") {
+                       o.integrator.zone_surface = true;
+                   } else {
+                       throw std::invalid_argument("must be core or surface");
+                   }
+               },
+               [](const Options& o) {
+                   return o.integrator.zone_gamma == 0.0 ? std::string()
+                                                         : std::string(o.integrator.zone_surface ? "surface" : "core");
+               }},
+    OptionSpec{"-zone-depth", "D", "depth below the slab's surface where the two zones of -zone-gamma meet (sigma)",
+               [](Options& o, std::string_view v) { o.integrator.zone_depth = parse_real(v); },
+               [](const Options& o) {
+                   return o.integrator.zone_gamma == 0.0 ? std::string() : text_of(o.integrator.zone_depth);
+               }},
+    OptionSpec{"-zone-half", "H",
+               "half-thickness of the slab for -zone-gamma: its surface lies H from the centre plane (sigma)",
+               [](Options& o, std::string_view v) { o.integrator.zone_half = parse_real(v); },
+               [](const Options& o) {
+                   return o.integrator.zone_gamma == 0.0 ? std::string() : text_of(o.integrator.zone_half);
+               }},
+    // Stays out of arg.in unless the zone is a sphere, so slab runs keep their arg.in.
+    OptionSpec{"-zone-shape", "slab|sphere",
+               "the body of -zone-gamma: a slab normal to z, or a droplet (sphere), whose core zone is the beads "
+               "closer than -zone-half minus -zone-depth to its centre of mass, -zone-half being its radius (-run)",
+               [](Options& o, std::string_view v) {
+                   if (v == "slab") {
+                       o.integrator.zone_sphere = false;
+                   } else if (v == "sphere") {
+                       o.integrator.zone_sphere = true;
+                   } else {
+                       throw std::invalid_argument("must be slab or sphere");
+                   }
+               },
+               [](const Options& o) {
+                   return o.integrator.zone_gamma != 0.0 && o.integrator.zone_sphere ? std::string("sphere")
+                                                                                     : std::string();
+               }},
     MNEMO_COUNT("-thermo-every", "steps between energy rows (-run)", thermo_every),
     MNEMO_COUNT("-traj-every", "steps between frames; 0 writes no trajectory (-run)", traj_every),
     MNEMO_REAL("-traj-quantum", "grid spacing of frame positions (sigma)", traj_quantum),
@@ -491,6 +549,22 @@ constexpr OptionSpec kOptions[] = {
     MNEMO_REAL("-bond-rate", "attempt rate of making or breaking an edge, nu exp(-B / kT) (1 / tau0)",
                stickers.bond_rate),
     MNEMO_REAL("-switch-rate", "attempt rate of a D <-> O switch (1 / tau0)", stickers.switch_rate),
+    // Stays out of arg.in while it is on, so runs of earlier versions still continue.
+    OptionSpec{"-new-links", "on|off",
+               "off: no edge forms during the run, edges only break; what the edges of the start carry on their own (-run)",
+               [](Options& o, std::string_view v) { o.stickers.new_links = parse_switch(v); },
+               [](const Options& o) { return o.stickers.new_links ? std::string() : std::string("off"); }},
+    // Both stay out of arg.in when empty, so runs of earlier versions still continue.
+    OptionSpec{"-forbid-links", "FILE",
+               "pairs linked in this checkpoint may not link again once their edge has broken; every other pair links as "
+               "usual (-run)",
+               [](Options& o, std::string_view v) { o.forbid_links = std::string(v); },
+               [](const Options& o) { return o.forbid_links; }},
+    OptionSpec{"-only-links", "FILE",
+               "a motif linked in this checkpoint may link only to its partners there; the other motifs link among "
+               "themselves as usual (-run)",
+               [](Options& o, std::string_view v) { o.only_links = std::string(v); },
+               [](const Options& o) { return o.only_links; }},
     OptionSpec{"-out", "DIR", "output directory, created when missing (-run)",
                [](Options& o, std::string_view v) { o.out_dir = std::string(v); },
                [](const Options& o) { return o.out_dir; }},

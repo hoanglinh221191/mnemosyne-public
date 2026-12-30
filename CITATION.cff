@@ -2,8 +2,7 @@ cff-version: 1.2.0
 message: "If you use MNEMOSYNE, please cite the release you used."
 title: "MNEMOSYNE: reactive bead-spring molecular dynamics with valence-limited stickers"
 type: software
-version: 0.2.0
-date-released: 2026-12-04
+version: 0.3.0
 license: MIT
 repository-code: "https://github.com/hoanglinh221191/mnemosyne-public"
 authors:

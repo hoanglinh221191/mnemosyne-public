@@ -188,6 +188,109 @@ MNEMO_TEST(run_from_a_checkpoint_starts_a_new_run_and_refusals_hold) {
     CHECK(std::filesystem::file_size(parent / "traj.mnm") == size);
 }
 
+MNEMO_TEST(branch_with_forbidden_links_restarts_bit_for_bit_and_no_old_pair_returns) {
+    // A strained branch whose starting pairs may not link again, in one go and stopped twice: the same events, stress
+    // rows and end state. No pair of the start links, others do. Without the option the start's pairs do come back, and
+    // the two branches agree up to the first of them. Going on without the option is refused, and so is a file of
+    // another topology.
+    const test::TempDir dir("forbid");
+    const std::filesystem::path parent = dir.path() / "parent";
+    CHECK(app::run_md(run_options(parent, 600, 1)) == 0);
+    const std::string origin = (parent / io::kCheckpointName).string();
+    const auto branch = [&](const char* name, std::size_t steps, bool ban) {
+        cli::Options o = run_options(dir.path() / name, steps, 1);
+        o.from = origin;
+        o.strain.axis = 1;
+        o.strain.hencky = 0.05;
+        o.forbid_links = ban ? origin : std::string();
+        return o;
+    };
+    CHECK(app::run_md(branch("open", 600, false)) == 0);
+    CHECK(app::run_md(branch("straight", 600, true)) == 0);
+    for (const std::size_t steps : {std::size_t{200}, std::size_t{350}, std::size_t{600}}) {
+        cli::Options piece = branch("pieces", steps, true);
+        piece.continue_run = steps != 200;
+        CHECK(app::run_md(piece) == 0);
+    }
+    const std::filesystem::path straight = dir.path() / "straight";
+    const std::filesystem::path pieces = dir.path() / "pieces";
+    const auto events = events_of(straight / "events.mnm");
+    CHECK(events == events_of(pieces / "events.mnm"));
+    CHECK(rows_of(straight / "stress.mnm") == rows_of(pieces / "stress.mnm"));
+    const auto final_state = [](const std::filesystem::path& run) {
+        return records_of(run / io::kCheckpointName,
+                          {io::RecordKind::kState, io::RecordKind::kStickers, io::RecordKind::kTotals});
+    };
+    CHECK(final_state(straight) == final_state(pieces));
+    const stickers::StickerGraph start = io::read_checkpoint(origin).stickers.graph;
+    const auto returns = [&start](const stickers::ReactionEvent& e) {
+        return e.kind == stickers::ReactionKind::kLink && start.has_edge(e.a, e.b);
+    };
+    const auto links = std::ranges::count_if(events, [](const auto& e) { return e.kind == stickers::ReactionKind::kLink; });
+    CHECK(std::ranges::none_of(events, returns) && links > 0);
+    const auto open = events_of(dir.path() / "open" / "events.mnm");
+    const auto first = std::ranges::find_if(open, returns);
+    CHECK(first != open.end());
+    CHECK(static_cast<std::size_t>(first - open.begin()) <= events.size() && std::equal(open.begin(), first, events.begin()));
+    test::note(std::format("{} edges at the start; {} links with the ban, none of them old; {} of {} events before the "
+                           "first return",
+                           start.edge_count(), links, first - open.begin(), open.size()));
+    cli::Options dropped = branch("pieces", 700, false);
+    dropped.continue_run = true;
+    CHECK_THROWS(app::run_md(dropped), std::runtime_error);
+    cli::Options other = run_options(dir.path() / "other", 10, 1);
+    other.system.chains = 8;
+    other.forbid_links = origin;
+    CHECK_THROWS(app::run_md(other), std::runtime_error);
+}
+
+MNEMO_TEST(branch_with_only_links_restarts_bit_for_bit_and_keeps_to_the_given_pairs) {
+    // A branch whose linked motifs may link only as in the start, in one go and stopped twice: the same events and end
+    // state, and no link outside the rule, which the open branch does make. Going on without the option is refused, and
+    // so is a file of another topology.
+    const test::TempDir dir("only");
+    const std::filesystem::path parent = dir.path() / "parent";
+    CHECK(app::run_md(run_options(parent, 600, 1)) == 0);
+    const std::string origin = (parent / io::kCheckpointName).string();
+    const auto branch = [&](const char* name, std::size_t steps, bool rule) {
+        cli::Options o = run_options(dir.path() / name, steps, 1);
+        o.from = origin;
+        o.only_links = rule ? origin : std::string();
+        return o;
+    };
+    CHECK(app::run_md(branch("open", 600, false)) == 0);
+    CHECK(app::run_md(branch("straight", 600, true)) == 0);
+    for (const std::size_t steps : {std::size_t{200}, std::size_t{350}, std::size_t{600}}) {
+        cli::Options piece = branch("pieces", steps, true);
+        piece.continue_run = steps != 200;
+        CHECK(app::run_md(piece) == 0);
+    }
+    const auto events = events_of(dir.path() / "straight" / "events.mnm");
+    CHECK(events == events_of(dir.path() / "pieces" / "events.mnm"));
+    const auto final_state = [&dir](const char* run) {
+        return records_of(dir.path() / run / io::kCheckpointName,
+                          {io::RecordKind::kState, io::RecordKind::kStickers, io::RecordKind::kTotals});
+    };
+    CHECK(final_state("straight") == final_state("pieces"));
+    const stickers::StickerGraph start = io::read_checkpoint(origin).stickers.graph;
+    const auto outside = [&start](const stickers::ReactionEvent& e) {
+        return e.kind == stickers::ReactionKind::kLink && (start.degree(e.a) != 0 || start.degree(e.b) != 0) &&
+               !start.has_edge(e.a, e.b);
+    };
+    const auto links = std::ranges::count_if(events, [](const auto& e) { return e.kind == stickers::ReactionKind::kLink; });
+    const auto open = events_of(dir.path() / "open" / "events.mnm");
+    CHECK(links > 0 && std::ranges::none_of(events, outside) && std::ranges::any_of(open, outside));
+    test::note(std::format("{} edges at the start; {} links under the rule, none outside it; {} outside it without the rule",
+                           start.edge_count(), links, std::ranges::count_if(open, outside)));
+    cli::Options dropped = branch("pieces", 700, false);
+    dropped.continue_run = true;
+    CHECK_THROWS(app::run_md(dropped), std::runtime_error);
+    cli::Options other = run_options(dir.path() / "other", 10, 1);
+    other.system.chains = 8;
+    other.only_links = origin;
+    CHECK_THROWS(app::run_md(other), std::runtime_error);
+}
+
 MNEMO_TEST(gas_start_runs_with_every_motif_ordered) {
     // 30 chains of 9 beads (270, not a cube, which the lattice start refuses) at density 0.02, every motif O
     // from the start and no switching: every motif is still O at the end. The continuation names another

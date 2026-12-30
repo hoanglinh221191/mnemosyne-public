@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -487,6 +488,171 @@ MNEMO_TEST(slab_run_through_analyze_gives_a_profile_of_every_bead) {
     }
     CHECK(phases[0][5] == 0.0);  // at step 0 the block is all there is
     CHECK(phases[0][4] > 0.6 && phases[0][4] < 1.0);
+}
+
+MNEMO_TEST(drop_start_is_a_ball_of_chain_cells_with_short_bonds) {
+    // 256 chains of 32 beads at 0.72 in a cubic box at 0.05: sites 1.1157 apart, one chain in every cell of
+    // 4 x 4 x 2 sites, the 256 cells nearest to the centre of a box of edge 54.72. A ball of that volume has a
+    // radius of 13.95.
+    const model::Topology topology = model::make_uniform_topology(256, {32, 4, 4});
+    cli::SystemOptions system;
+    system.chains = 256;
+    system.density = 0.05;
+    system.slab_density = 0.72;
+    system.start = cli::Start::kDrop;
+    const core::Box box = app::run_box(topology.bead_count(), system);
+    CHECK_NEAR(box.lx, std::cbrt(8192.0 / 0.05), 1e-12);
+    CHECK(box.ly == box.lx && box.lz == box.lx);
+    const double spacing = std::cbrt(1.0 / 0.72);
+    const double radius = std::cbrt(0.75 * 8192.0 / (0.72 * std::numbers::pi));
+    const double diagonal = 6.0 * spacing;  // of a cell: sqrt(16 + 16 + 4) sites
+    const double jitter = 0.05;
+    const double worst_shift = 2.0 * std::sqrt(3.0) * jitter;
+
+    const core::State state = model::make_drop_state(topology, box, 0.72, jitter, 3);
+    CHECK(state.box == box);
+    CHECK(state.size() == 8192);
+    // Every chain lies in one cell, with bonds of one spacing up to the jitter.
+    double worst_bond = 0.0;
+    bool in_cells = true;
+    for (std::size_t chain = 0; chain < topology.chain_count; ++chain) {
+        const std::size_t first = topology.chain_begin[chain];
+        const std::size_t last = topology.chain_begin[chain + 1];
+        const auto [x_low, x_high] = std::minmax_element(state.x.begin() + first, state.x.begin() + last);
+        const auto [y_low, y_high] = std::minmax_element(state.y.begin() + first, state.y.begin() + last);
+        const auto [z_low, z_high] = std::minmax_element(state.z.begin() + first, state.z.begin() + last);
+        in_cells = in_cells && *x_high - *x_low <= 3.0 * spacing + 2.0 * jitter &&
+                   *y_high - *y_low <= 3.0 * spacing + 2.0 * jitter && *z_high - *z_low <= spacing + 2.0 * jitter;
+        for (std::size_t i = first; i + 1 < last; ++i) {
+            const double dx = state.x[i + 1] - state.x[i];
+            const double dy = state.y[i + 1] - state.y[i];
+            const double dz = state.z[i + 1] - state.z[i];
+            worst_bond = test::worst_of(worst_bond, std::abs(std::sqrt(dx * dx + dy * dy + dz * dz) - spacing));
+        }
+    }
+    CHECK(in_cells);
+    CHECK(worst_bond <= worst_shift);
+    // No two beads come closer than a spacing less the jitter; the ball is far from its periodic images.
+    double closest = 1e300;
+    for (std::size_t a = 0; a < state.size(); ++a) {
+        for (std::size_t b = a + 1; b < state.size(); ++b) {
+            const double dx = core::minimum_image(state.x[a] - state.x[b], box.lx, box.inv_lx);
+            const double dy = core::minimum_image(state.y[a] - state.y[b], box.ly, box.inv_ly);
+            const double dz = core::minimum_image(state.z[a] - state.z[b], box.lz, box.inv_lz);
+            closest = std::min(closest, dx * dx + dy * dy + dz * dz);
+        }
+    }
+    closest = std::sqrt(closest);
+    CHECK(closest >= spacing - worst_shift);
+
+    // A ball round the centre of the box: no bead farther than the radius and half a cell's diagonal, no site
+    // empty within the radius less that, the centre of mass near the centre, the principal moments alike.
+    const core::State sites = model::make_drop_state(topology, box, 0.72, 0.0, 3);
+    const double inner = radius - 0.5 * diagonal - spacing;
+    std::size_t within = 0;
+    double farthest = 0.0;
+    std::array<double, 3> mean{};
+    for (std::size_t i = 0; i < sites.size(); ++i) {
+        const std::array<double, 3> d{sites.x[i] - 0.5 * box.lx, sites.y[i] - 0.5 * box.ly, sites.z[i] - 0.5 * box.lz};
+        const double r = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        farthest = std::max(farthest, r);
+        within += r < inner ? 1 : 0;
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            mean[axis] += d[axis] / static_cast<double>(sites.size());
+        }
+    }
+    std::size_t lattice_sites = 0;
+    const int reach = static_cast<int>(std::ceil(inner / spacing)) + 1;
+    for (int ix = -reach; ix < reach; ++ix) {
+        for (int iy = -reach; iy < reach; ++iy) {
+            for (int iz = -reach; iz < reach; ++iz) {
+                const double x = (ix + 0.5) * spacing;
+                const double y = (iy + 0.5) * spacing;
+                const double z = (iz + 0.5) * spacing;
+                lattice_sites += std::sqrt(x * x + y * y + z * z) < inner ? 1 : 0;
+            }
+        }
+    }
+    std::array<double, 3> moment{};
+    for (std::size_t i = 0; i < sites.size(); ++i) {
+        const std::array<double, 3> d{sites.x[i] - 0.5 * box.lx - mean[0], sites.y[i] - 0.5 * box.ly - mean[1],
+                                      sites.z[i] - 0.5 * box.lz - mean[2]};
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            moment[axis] += d[axis] * d[axis] / static_cast<double>(sites.size());
+        }
+    }
+    const double offset = std::sqrt(mean[0] * mean[0] + mean[1] * mean[1] + mean[2] * mean[2]);
+    const auto [least, most] = std::minmax_element(moment.begin(), moment.end());
+    test::note(std::format("box {:.3f}; radius {:.3f}, farthest site {:.3f}; {} sites within {:.3f} ({} of the lattice); "
+                           "centre of mass {:.3f} off; <x^2>, <y^2>, <z^2> = {:.2f}, {:.2f}, {:.2f} (R^2 / 5 = {:.2f}); "
+                           "bond error {:.3f}, closest {:.4f}",
+                           box.lx, radius, farthest, within, inner, lattice_sites, offset, moment[0], moment[1],
+                           moment[2], radius * radius / 5.0, worst_bond, closest));
+    CHECK(farthest <= radius + 0.5 * diagonal);
+    CHECK(within == lattice_sites && within > 2000);
+    CHECK(offset < 1.0);
+    CHECK(*most / *least < 1.35);
+    CHECK(std::abs((moment[0] + moment[1] + moment[2]) / (0.6 * radius * radius) - 1.0) < 0.06);
+    CHECK(radius + 12.0 < 0.5 * box.lx);  // at least 24 sigma between the surfaces of the ball and of its nearest image
+
+    // The same seed gives the same ball; another seed takes other cells of the last shell and other offsets.
+    CHECK(state.x == model::make_drop_state(topology, box, 0.72, jitter, 3).x);
+    CHECK(state.x != model::make_drop_state(topology, box, 0.72, jitter, 4).x);
+    CHECK(sites.x != model::make_drop_state(topology, box, 0.72, 0.0, 4).x);
+    // The start of a run is this state.
+    system.jitter = jitter;
+    CHECK(app::start_state(topology, system, 3).x == state.x);
+    CHECK(app::start_state(topology, system, 3).z == state.z);
+}
+
+MNEMO_TEST(drop_start_refuses_what_does_not_fit_and_its_options_round_trip) {
+    const model::Topology topology = slab_topology();  // 64 chains of 16 beads: cells of 3 x 3 x 2 sites
+    cli::SystemOptions system = slab_system();
+    system.density = 0.05;
+    system.box_ratio = 1.0;
+    system.start = cli::Start::kDrop;
+    const core::Box box = app::run_box(topology.bead_count(), system);
+    const core::State state = model::make_drop_state(topology, box, 0.85, 0.05, 1);
+    const double spacing = std::cbrt(16.0 / (18.0 * 0.85));
+    double worst_bond = 0.0;
+    for (std::size_t chain = 0; chain < topology.chain_count; ++chain) {
+        for (std::size_t i = topology.chain_begin[chain]; i + 1 < topology.chain_begin[chain + 1]; ++i) {
+            const double dx = state.x[i + 1] - state.x[i];
+            const double dy = state.y[i + 1] - state.y[i];
+            const double dz = state.z[i + 1] - state.z[i];
+            worst_bond = test::worst_of(worst_bond, std::abs(std::sqrt(dx * dx + dy * dy + dz * dz) - spacing));
+        }
+    }
+    CHECK(worst_bond <= 2.0 * std::sqrt(3.0) * 0.05);
+    CHECK_THROWS((void)model::make_drop_state(topology, box, 0.04, 0.05, 1), std::invalid_argument);  // too wide
+    CHECK_THROWS((void)model::make_drop_state(topology, box, 0.85, 0.3, 1), std::invalid_argument);   // jitter
+    system.box_ratio = 3.0;
+    CHECK_THROWS((void)app::start_state(topology, system, 1), std::invalid_argument);  // a drop needs a cube
+    system.box_ratio = 1.0;
+
+    cli::Options options;
+    options.command = cli::Command::kRun;
+    options.system = system;
+    options.integrator.zone_gamma = 30.0;
+    options.integrator.zone_half = 12.25;
+    options.integrator.zone_sphere = true;
+    const std::string text = cli::format_arg_file(options);
+    CHECK(text.find("-start=drop\n") != std::string::npos);
+    CHECK(text.find("-zone-shape=sphere\n") != std::string::npos);
+    cli::Options again;
+    cli::apply_arg_text(text, "drop.in", again);
+    CHECK(again.system.start == cli::Start::kDrop);
+    CHECK(again.integrator.zone_sphere);
+    CHECK(again.integrator.zone_half == 12.25);
+    // A slab's zone, and a run without zone friction, write no shape: their arg.in reads as before the option.
+    options.integrator.zone_sphere = false;
+    CHECK(cli::format_arg_file(options).find("-zone-shape") == std::string::npos);
+    options.integrator.zone_sphere = true;
+    options.integrator.zone_gamma = 0.0;
+    CHECK(cli::format_arg_file(options).find("-zone-shape") == std::string::npos);
+    cli::Options bad;
+    CHECK_THROWS(cli::apply_arg_text("-zone-shape=cube\n", "bad.in", bad), std::invalid_argument);
+    CHECK_THROWS(cli::apply_arg_text("-start=ball\n", "bad.in", bad), std::invalid_argument);
 }
 
 }  // namespace mnemo

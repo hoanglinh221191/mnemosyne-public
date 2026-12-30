@@ -40,6 +40,9 @@ struct StickerParams {
     double delta = 0.1;         // sigma
     double bond_rate = 1.0;     // attempt rate nu exp(-B / kT) of making or breaking an edge, 1 / tau0
     double switch_rate = 0.01;  // attempt rate of a D <-> O switch, 1 / tau0
+    // -new-links off: false refuses every event that would make an edge; edges break as before, by the same clocks
+    // and random numbers. Not an equilibrium dynamics: it measures what the edges present at the start carry on their own.
+    bool new_links = true;
 };
 
 // Throws std::invalid_argument naming the first parameter out of range.
